@@ -314,6 +314,15 @@ impl Simulator {
         Ok(std::mem::take(&mut self.state.borrow_mut().frame))
     }
 
+    /// Read a numeric global from the script (handy for tests and tools).
+    pub fn global_number(&self, name: &str) -> Option<f64> {
+        match self.lua.globals().get::<LuaValue>(name).ok()? {
+            LuaValue::Integer(i) => Some(i as f64),
+            LuaValue::Number(n) => Some(n),
+            _ => None,
+        }
+    }
+
     pub fn is_loaded(&self) -> bool {
         self.loaded
     }

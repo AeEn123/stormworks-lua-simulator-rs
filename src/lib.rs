@@ -7,6 +7,7 @@
 
 pub mod gui;
 pub mod headless;
+pub mod live;
 pub mod locale;
 pub mod screen;
 pub mod sim;
