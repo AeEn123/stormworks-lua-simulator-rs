@@ -1,6 +1,7 @@
 use eframe::egui::{self, Color32, Sense, Vec2};
 
 use super::{AppState, Tab};
+use crate::live::{LiveMode, bridge_script};
 use crate::locale::{tr, tr_args};
 use crate::screen::MONITOR_SIZES;
 use crate::sim::touch::{TOUCH_BOOL_CHANNELS, TOUCH_NUMBER_CHANNELS};
@@ -20,6 +21,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
             Tab::Outputs => tr("tab-outputs"),
             Tab::Properties => tr("tab-properties"),
             Tab::Console => tr("tab-console"),
+            Tab::Live => tr("tab-live"),
         }
         .into()
     }
@@ -31,6 +33,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
             Tab::Outputs => outputs_tab(self.app, ui),
             Tab::Properties => properties_tab(self.app, ui),
             Tab::Console => console_tab(self.app, ui),
+            Tab::Live => live_tab(self.app, ui),
         }
     }
 }
@@ -178,11 +181,19 @@ fn inputs_tab(app: &mut AppState, ui: &mut egui::Ui) {
             app.inputs = Default::default();
         }
     });
-    if app.touch_enabled {
+    let live = app.live_connected();
+    if live {
+        ui.colored_label(Color32::from_rgb(255, 90, 90), tr("inputs-live-note"));
+    } else if app.touch_enabled {
         ui.weak(tr("inputs-touch-note"));
     }
     ui.separator();
     let effective = app.effective_inputs();
+    let lock_label = if live {
+        tr("inputs-from-game")
+    } else {
+        tr("inputs-from-monitor")
+    };
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -198,10 +209,10 @@ fn inputs_tab(app: &mut AppState, ui: &mut egui::Ui) {
                     for i in 0..CHANNEL_COUNT {
                         ui.label(format!("{}", i + 1));
                         let num_locked =
-                            app.touch_enabled && TOUCH_NUMBER_CHANNELS.contains(&(i + 1));
+                            live || (app.touch_enabled && TOUCH_NUMBER_CHANNELS.contains(&(i + 1)));
                         if num_locked {
                             ui.label(format!("{}", effective.numbers[i]));
-                            ui.weak(tr("inputs-from-monitor"));
+                            ui.weak(&lock_label);
                         } else {
                             ui.add(
                                 egui::DragValue::new(&mut app.inputs.numbers[i])
@@ -216,13 +227,10 @@ fn inputs_tab(app: &mut AppState, ui: &mut egui::Ui) {
                             );
                         }
                         let bool_locked =
-                            app.touch_enabled && TOUCH_BOOL_CHANNELS.contains(&(i + 1));
+                            live || (app.touch_enabled && TOUCH_BOOL_CHANNELS.contains(&(i + 1)));
                         if bool_locked {
                             let mut b = effective.bools[i];
-                            ui.add_enabled(
-                                false,
-                                egui::Checkbox::new(&mut b, tr("inputs-from-monitor")),
-                            );
+                            ui.add_enabled(false, egui::Checkbox::new(&mut b, &lock_label));
                         } else {
                             ui.checkbox(&mut app.inputs.bools[i], "");
                         }
@@ -423,4 +431,137 @@ fn console_tab(app: &mut AppState, ui: &mut egui::Ui) {
                 }
             }
         });
+}
+
+fn live_tab(app: &mut AppState, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut app.live_enabled, tr("live-enable"))
+            .on_hover_text(tr("live-enable-tip"));
+        ui.label(tr("live-port"));
+        ui.add_enabled(
+            !app.live_enabled,
+            egui::DragValue::new(&mut app.live_port).range(1..=65535),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("live-mode"));
+        ui.radio_value(&mut app.live_mode, LiveMode::Proxy, tr("live-mode-proxy"))
+            .on_hover_text(tr("live-mode-proxy-tip"));
+        ui.radio_value(
+            &mut app.live_mode,
+            LiveMode::Observe,
+            tr("live-mode-observe"),
+        )
+        .on_hover_text(tr("live-mode-observe-tip"));
+    });
+    ui.horizontal(|ui| {
+        if ui
+            .button(tr("live-copy"))
+            .on_hover_text(tr("live-copy-tip"))
+            .clicked()
+        {
+            ui.ctx().copy_text(bridge_script(app.live_port));
+            app.live_copied = Some(std::time::Instant::now());
+        }
+        if app
+            .live_copied
+            .is_some_and(|t| t.elapsed().as_secs_f32() < 3.0)
+        {
+            ui.weak(tr("live-copied"));
+        }
+    });
+    ui.separator();
+
+    let st = &app.live_status;
+    let (state, color) = if let Some(e) = &app.live_error {
+        (
+            tr_args("live-state-error", &[("error", e.clone())]),
+            Color32::from_rgb(240, 90, 90),
+        )
+    } else if !app.live_running() {
+        (tr("live-state-off"), ui.visuals().weak_text_color())
+    } else if st.connected() {
+        (tr("live-state-connected"), Color32::from_rgb(110, 200, 110))
+    } else if st.last_contact.is_some() {
+        (tr("live-state-lost"), Color32::from_rgb(230, 180, 70))
+    } else {
+        (tr("live-state-waiting"), Color32::from_rgb(230, 200, 80))
+    };
+    ui.colored_label(color, state);
+    if app.live_running() {
+        egui::Grid::new("live-stats").num_columns(2).show(ui, |ui| {
+            ui.label(tr("live-rate"));
+            ui.label(tr_args(
+                "live-rate-value",
+                &[("rate", st.samples_per_sec.to_string())],
+            ))
+            .on_hover_text(tr("live-rate-tip"));
+            ui.end_row();
+            ui.label(tr("live-lag"));
+            match st.lag_ticks {
+                Some(l) => ui.label(tr_args("live-lag-value", &[("ticks", l.to_string())])),
+                None => ui.label("-"),
+            }
+            .on_hover_text(tr("live-lag-tip"));
+            ui.end_row();
+            ui.label(tr("live-last-contact"));
+            match st.last_contact {
+                Some(t) => ui.label(tr_args(
+                    "live-seconds-ago",
+                    &[("seconds", format!("{:.1}", t.elapsed().as_secs_f32()))],
+                )),
+                None => ui.label(tr("live-never")),
+            };
+            ui.end_row();
+            ui.label(tr("live-requests"));
+            let r = ui.label(tr_args(
+                "live-requests-value",
+                &[
+                    ("ok", st.received.to_string()),
+                    ("bad", st.malformed.to_string()),
+                ],
+            ));
+            if let Some(e) = &st.last_malformed {
+                r.on_hover_text(e);
+            }
+            ui.end_row();
+        });
+    }
+    ui.collapsing(tr("live-howto-title"), |ui| {
+        ui.label(tr("live-howto"));
+    });
+    ui.separator();
+    ui.strong(tr("live-inputs-title"));
+    let inputs = st.inputs.clone();
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Grid::new("live-grid")
+                .striped(true)
+                .num_columns(4)
+                .show(ui, |ui| {
+                    ui.strong(tr("col-channel"));
+                    ui.strong(tr("col-number"));
+                    ui.strong(tr("col-history"));
+                    ui.strong(tr("col-bool"));
+                    ui.end_row();
+                    for i in 0..CHANNEL_COUNT {
+                        ui.label(format!("{}", i + 1));
+                        ui.monospace(format!("{}", inputs.numbers[i]));
+                        sparkline(ui, &app.live_history[i]);
+                        lamp(ui, inputs.bools[i]);
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+fn lamp(ui: &mut egui::Ui, on: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+    let col = if on {
+        Color32::from_rgb(90, 220, 90)
+    } else {
+        Color32::from_gray(60)
+    };
+    ui.painter().circle_filled(rect.center(), 6.0, col);
 }

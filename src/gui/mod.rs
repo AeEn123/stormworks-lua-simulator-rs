@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::{NativeOptions, egui};
 use egui_dock::{DockArea, DockState, NodeIndex, Style};
 
+use crate::live::{LiveMode, LiveServer, LiveStatus};
 use crate::locale::{tr, tr_args};
 use crate::screen::MonitorSize;
 use crate::screen::raster::{Canvas, RenderOptions, Renderer};
@@ -38,6 +39,11 @@ pub struct LaunchOptions {
     pub touch: Option<(f64, f64)>,
     /// Save a window screenshot after a short delay, then exit.
     pub screenshot: Option<PathBuf>,
+    pub screenshot_delay: f64,
+    /// Start the live debugging server.
+    pub live: bool,
+    pub live_port: u16,
+    pub live_mode: LiveMode,
 }
 
 pub fn run(opts: LaunchOptions) -> eframe::Result<()> {
@@ -61,6 +67,7 @@ pub(crate) enum Tab {
     Outputs,
     Properties,
     Console,
+    Live,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +96,15 @@ pub(crate) struct AppState {
     pub props_dirty: bool,
 
     pub monitor: MonitorSize,
+    pub live_enabled: bool,
+    pub live_port: u16,
+    pub live_mode: LiveMode,
+    live_server: Option<LiveServer>,
+    pub live_status: LiveStatus,
+    pub live_error: Option<String>,
+    pub live_history: Vec<VecDeque<f64>>,
+    pub live_copied: Option<Instant>,
+
     pub touch_enabled: bool,
     pub touch: Touch,
     pub pinned_touch: bool,
@@ -128,6 +144,18 @@ impl AppState {
             props: opts.properties.clone(),
             props_dirty: false,
             monitor: opts.monitor,
+            live_enabled: opts.live,
+            live_port: if opts.live_port == 0 {
+                crate::live::DEFAULT_PORT
+            } else {
+                opts.live_port
+            },
+            live_mode: opts.live_mode,
+            live_server: None,
+            live_status: LiveStatus::default(),
+            live_error: None,
+            live_history: vec![VecDeque::with_capacity(HISTORY_LEN); CHANNEL_COUNT],
+            live_copied: None,
             touch_enabled: opts.touch.is_some() || opts.touch_composite,
             touch: {
                 let mut t = Touch::default();
@@ -173,6 +201,11 @@ impl AppState {
 
     /// The composite the script actually sees: user inputs with the monitor touch channels on top.
     pub fn effective_inputs(&self) -> Composite {
+        // While the in-game bridge is connected its inputs replace the manual ones (and the
+        // simulated touch: wire the real monitor into the bridge for in-game touch).
+        if self.live_connected() {
+            return self.live_status.inputs.clone();
+        }
         let mut c = self.inputs.clone();
         if self.touch_enabled {
             self.touch
@@ -258,6 +291,64 @@ impl AppState {
         }
     }
 
+    pub fn live_connected(&self) -> bool {
+        self.live_server.is_some() && self.live_status.connected()
+    }
+
+    pub fn live_running(&self) -> bool {
+        self.live_server.is_some()
+    }
+
+    /// Start/stop the live server to match the settings and refresh its status.
+    fn update_live(&mut self) {
+        let wanted = self.live_enabled.then_some(self.live_port);
+        let current = self.live_server.as_ref().map(|s| s.port());
+        if wanted != current {
+            self.live_server = None;
+            self.live_error = None;
+            self.live_status = LiveStatus::default();
+            if let Some(port) = wanted {
+                match LiveServer::start(port, self.live_mode) {
+                    Ok(s) => {
+                        self.info(tr_args("log-live-started", &[("port", port.to_string())]));
+                        self.live_server = Some(s);
+                    }
+                    Err(e) => {
+                        self.live_error = Some(e.to_string());
+                        self.live_enabled = false;
+                        let msg = tr_args(
+                            "log-live-failed",
+                            &[("port", port.to_string()), ("error", e.to_string())],
+                        );
+                        self.push_log([LogEntry {
+                            tick: 0,
+                            level: LogLevel::Error,
+                            text: msg,
+                        }]);
+                    }
+                }
+            }
+        }
+        let Some(server) = &self.live_server else {
+            return;
+        };
+        server.set_mode(self.live_mode);
+        if !self.running() {
+            // No script running: tell the bridge to switch its outputs off.
+            server.set_outputs(&Composite::default());
+        }
+        let status = server.status();
+        if status.received != self.live_status.received {
+            for (i, h) in self.live_history.iter_mut().enumerate() {
+                if h.len() >= HISTORY_LEN {
+                    h.pop_front();
+                }
+                h.push_back(status.inputs.numbers[i]);
+            }
+        }
+        self.live_status = status;
+    }
+
     fn running(&self) -> bool {
         self.status == Status::Running && self.sim.is_some()
     }
@@ -304,6 +395,9 @@ impl AppState {
                     h.pop_front();
                 }
                 h.push_back(outputs.numbers[i]);
+            }
+            if let Some(server) = &self.live_server {
+                server.set_outputs(&outputs);
             }
             self.outputs = outputs;
             if let Err(e) = result {
@@ -399,6 +493,15 @@ impl AppState {
                     sim.config.allow_http = http;
                 }
             }
+            if self.live_running() {
+                ui.separator();
+                if self.live_connected() {
+                    ui.colored_label(egui::Color32::from_rgb(255, 90, 90), tr("status-live"))
+                        .on_hover_text(tr("status-live-tip"));
+                } else {
+                    ui.colored_label(ui.visuals().weak_text_color(), tr("status-live-waiting"));
+                }
+            }
             ui.separator();
             let tick = self.sim.as_ref().map(|s| s.tick_count()).unwrap_or(0);
             ui.label(tr_args("status-tick", &[("tick", tick.to_string())]));
@@ -438,6 +541,7 @@ struct App {
     dock: DockState<Tab>,
     state: AppState,
     screenshot: Option<PathBuf>,
+    screenshot_delay: Duration,
     started: Instant,
     screenshot_requested: bool,
 }
@@ -446,8 +550,12 @@ impl App {
     fn new(opts: LaunchOptions) -> Self {
         let mut dock = DockState::new(vec![Tab::Screen]);
         let surface = dock.main_surface_mut();
-        let [left, right] =
-            surface.split_right(NodeIndex::root(), 0.56, vec![Tab::Inputs, Tab::Properties]);
+        let right_tabs = if opts.live {
+            vec![Tab::Live, Tab::Inputs, Tab::Properties]
+        } else {
+            vec![Tab::Inputs, Tab::Properties, Tab::Live]
+        };
+        let [left, right] = surface.split_right(NodeIndex::root(), 0.56, right_tabs);
         let [_, _] = surface.split_below(right, 0.55, vec![Tab::Outputs]);
         let [_, _] = surface.split_below(left, 0.72, vec![Tab::Console]);
 
@@ -460,6 +568,7 @@ impl App {
             dock,
             state,
             screenshot: opts.screenshot,
+            screenshot_delay: Duration::from_secs_f64(opts.screenshot_delay.max(0.5)),
             started: Instant::now(),
             screenshot_requested: false,
         }
@@ -469,7 +578,7 @@ impl App {
         let Some(path) = self.screenshot.clone() else {
             return;
         };
-        if self.started.elapsed() > Duration::from_secs(4) && !self.screenshot_requested {
+        if self.started.elapsed() > self.screenshot_delay && !self.screenshot_requested {
             self.screenshot_requested = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }
@@ -504,6 +613,7 @@ impl eframe::App for App {
             self.state.load_script(path);
         }
         self.state.watch_file();
+        self.state.update_live();
         self.state.step_simulation(dt);
         self.state.render_screen(ctx);
 

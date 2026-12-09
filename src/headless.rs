@@ -22,6 +22,8 @@ pub struct RunOptions {
     pub color_correction: bool,
     pub screenshot: Option<PathBuf>,
     pub scale: u32,
+    /// Pace ticks at 60 per second of wall-clock time.
+    pub realtime: bool,
 }
 
 impl Default for RunOptions {
@@ -37,6 +39,7 @@ impl Default for RunOptions {
             color_correction: true,
             screenshot: None,
             scale: 4,
+            realtime: false,
         }
     }
 }
@@ -91,7 +94,15 @@ pub fn run_source(
         if let Some((x, y)) = opts.touch {
             touch.update(0, true, Some((x, y)));
         }
-        for _ in 0..opts.ticks {
+        let start = std::time::Instant::now();
+        for n in 0..opts.ticks {
+            if opts.realtime {
+                let due = start
+                    + std::time::Duration::from_secs_f64(n as f64 / crate::sim::TICKS_PER_SECOND);
+                if let Some(wait) = due.checked_duration_since(std::time::Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+            }
             let mut inputs = opts.inputs.clone();
             if opts.touch.is_some() {
                 touch.apply(&mut inputs, w, h);

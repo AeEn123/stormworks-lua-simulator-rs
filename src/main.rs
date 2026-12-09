@@ -70,6 +70,26 @@ struct Args {
     /// Save a screenshot of the whole window after a few seconds, then exit (for docs)
     #[arg(long, value_name = "FILE", hide = true)]
     gui_screenshot: Option<PathBuf>,
+
+    /// Seconds to wait before --gui-screenshot
+    #[arg(long, default_value_t = 4.0, hide = true)]
+    gui_screenshot_delay: f64,
+
+    /// Start the live in-game debugging server (127.0.0.1 only), for examples/live_bridge.lua
+    #[arg(long)]
+    live: bool,
+
+    /// Port for --live
+    #[arg(long, default_value_t = stormworks_lua_simulator_rs::live::DEFAULT_PORT)]
+    live_port: u16,
+
+    /// With --live: only receive and plot the game's inputs, send no outputs back
+    #[arg(long)]
+    observe: bool,
+
+    /// Headless: run at 60 ticks per second of real time instead of as fast as possible
+    #[arg(long)]
+    realtime: bool,
 }
 
 fn parse_monitor(s: &str) -> Result<MonitorSize, String> {
@@ -149,6 +169,7 @@ fn main() {
             color_correction: !args.no_color_correction,
             screenshot: args.screenshot.clone(),
             scale: args.scale,
+            realtime: args.realtime,
         };
         std::process::exit(headless::run(&opts));
     }
@@ -163,6 +184,14 @@ fn main() {
         touch,
         touch_composite: args.touch_composite,
         screenshot: args.gui_screenshot,
+        screenshot_delay: args.gui_screenshot_delay,
+        live: args.live,
+        live_port: args.live_port,
+        live_mode: if args.observe {
+            stormworks_lua_simulator_rs::live::LiveMode::Observe
+        } else {
+            stormworks_lua_simulator_rs::live::LiveMode::Proxy
+        },
     };
     if let Err(e) = gui::run(launch) {
         eprintln!("{e}");
