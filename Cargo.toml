@@ -9,7 +9,8 @@ eframe = "0.33.0"
 egui_dock = "0.18.0"
 fluent = "0.17.0"
 fluent-bundle = "0.16.0"
-mlua = { version = "0.11.5", features = ["lua53"] }
+png = "0.18"
+mlua = { version = "0.11.5", features = ["lua53", "vendored"] }
 sys-locale = "0.3.2"
 unic-langid = "0.9.6"
 
