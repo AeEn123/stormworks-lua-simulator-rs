@@ -10,8 +10,8 @@ use std::rc::Rc;
 use mlua::prelude::*;
 
 use super::http::HttpRequest;
-use crate::locale::tr_args;
 use super::{ALLOWED_GLOBALS, LogLevel, Phase, PropValue, State};
+use crate::locale::tr_args;
 use crate::screen::{DrawCall, Rgba, Shape, map};
 
 type St = Rc<RefCell<State>>;
@@ -19,7 +19,9 @@ type St = Rc<RefCell<State>>;
 /// Lua 5.3 compatibility functions that are not part of the plain 5.3 library.
 /// `math.atan2` is confirmed missing in Stormworks (fandom wiki); the others are removed so the
 /// simulator matches a standard Lua 5.3 build.
-const REMOVED_MATH: [&str; 8] = ["atan2", "pow", "cosh", "sinh", "tanh", "frexp", "ldexp", "log10"];
+const REMOVED_MATH: [&str; 8] = [
+    "atan2", "pow", "cosh", "sinh", "tanh", "frexp", "ldexp", "log10",
+];
 
 pub fn sandbox(lua: &Lua) -> LuaResult<()> {
     let g = lua.globals();
@@ -28,7 +30,8 @@ pub fn sandbox(lua: &Lua) -> LuaResult<()> {
         keys.push(pair?.0);
     }
     for k in keys {
-        let keep = matches!(&k, LuaValue::String(s) if ALLOWED_GLOBALS.contains(&&*s.to_string_lossy()));
+        let keep =
+            matches!(&k, LuaValue::String(s) if ALLOWED_GLOBALS.contains(&&*s.to_string_lossy()));
         if !keep {
             g.raw_set(k, LuaNil)?;
         }
@@ -64,7 +67,11 @@ fn nums(args: &LuaMultiValue, count: usize, defaults: &[f64]) -> Option<Vec<f64>
     }
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let default = if i >= required { defaults[i - required] } else { 0.0 };
+        let default = if i >= required {
+            defaults[i - required]
+        } else {
+            0.0
+        };
         let v = args.get(i).and_then(num).unwrap_or(default);
         if !v.is_finite() {
             return None;
@@ -81,7 +88,12 @@ fn arg(args: &LuaMultiValue, i: usize) -> LuaValue {
 /// Wrap colour components into 0-255 like LifeBoatAPI does (`c % 256`).
 fn color_from(v: &[f64], alpha_given: bool) -> Rgba {
     let w = |c: f64| c.rem_euclid(256.0);
-    Rgba::new(w(v[0]), w(v[1]), w(v[2]), if alpha_given { w(v[3]) } else { 255.0 })
+    Rgba::new(
+        w(v[0]),
+        w(v[1]),
+        w(v[2]),
+        if alpha_given { w(v[3]) } else { 255.0 },
+    )
 }
 
 fn in_draw(st: &St, func: &str) -> bool {
@@ -114,7 +126,9 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
         "getNumber",
         lua.create_function(move |_, index: LuaValue| {
             io_read_check(&s, "input.getNumber");
-            Ok(num(&index).map(|i| s.borrow().inputs.get_number(i)).unwrap_or(0.0))
+            Ok(num(&index)
+                .map(|i| s.borrow().inputs.get_number(i))
+                .unwrap_or(0.0))
         })?,
     )?;
     let s = st.clone();
@@ -122,7 +136,9 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
         "getBool",
         lua.create_function(move |_, index: LuaValue| {
             io_read_check(&s, "input.getBool");
-            Ok(num(&index).map(|i| s.borrow().inputs.get_bool(i)).unwrap_or(false))
+            Ok(num(&index)
+                .map(|i| s.borrow().inputs.get_bool(i))
+                .unwrap_or(false))
         })?,
     )?;
     g.set("input", input)?;
@@ -133,7 +149,11 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
         "setNumber",
         lua.create_function(move |_, (index, value): (LuaValue, LuaValue)| {
             if io_write_allowed(&s, "output.setNumber") {
-                let ok = num(&index).map(|i| s.borrow_mut().outputs.set_number(i, num(&value).unwrap_or(0.0)));
+                let ok = num(&index).map(|i| {
+                    s.borrow_mut()
+                        .outputs
+                        .set_number(i, num(&value).unwrap_or(0.0))
+                });
                 if ok != Some(true) {
                     bad_channel(&s, "output.setNumber", &index);
                 }
@@ -218,10 +238,10 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
     screen.set(
         "setColor",
         lua.create_function(move |_, args: LuaMultiValue| {
-            if in_draw(&s, "setColor") {
-                if let Some(v) = nums(&args, 4, &[255.0]) {
-                    s.borrow_mut().color = color_from(&v, args.len() >= 4);
-                }
+            if in_draw(&s, "setColor")
+                && let Some(v) = nums(&args, 4, &[255.0])
+            {
+                s.borrow_mut().color = color_from(&v, args.len() >= 4);
             }
             Ok(())
         })?,
@@ -243,10 +263,10 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
         screen.set(
             name,
             lua.create_function(move |_, args: LuaMultiValue| {
-                if in_draw(&s, name) {
-                    if let Some(v) = nums(&args, 4, &[255.0]) {
-                        *field(&mut s.borrow_mut().map_colors) = color_from(&v, args.len() >= 4);
-                    }
+                if in_draw(&s, name)
+                    && let Some(v) = nums(&args, 4, &[255.0])
+                {
+                    *field(&mut s.borrow_mut().map_colors) = color_from(&v, args.len() >= 4);
                 }
                 Ok(())
             })?,
@@ -267,7 +287,16 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
         "drawLine",
         lua.create_function(move |_, args: LuaMultiValue| {
             if let Some(v) = nums(&args, 4, &[]) {
-                record(&s, "drawLine", Shape::Line { x1: v[0], y1: v[1], x2: v[2], y2: v[3] });
+                record(
+                    &s,
+                    "drawLine",
+                    Shape::Line {
+                        x1: v[0],
+                        y1: v[1],
+                        x2: v[2],
+                        y2: v[3],
+                    },
+                );
             }
             Ok(())
         })?,
@@ -279,7 +308,17 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
             name,
             lua.create_function(move |_, args: LuaMultiValue| {
                 if let Some(v) = nums(&args, 4, &[]) {
-                    record(&s, name, Shape::Rect { x: v[0], y: v[1], w: v[2], h: v[3], filled });
+                    record(
+                        &s,
+                        name,
+                        Shape::Rect {
+                            x: v[0],
+                            y: v[1],
+                            w: v[2],
+                            h: v[3],
+                            filled,
+                        },
+                    );
                 }
                 Ok(())
             })?,
@@ -292,7 +331,16 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
             name,
             lua.create_function(move |_, args: LuaMultiValue| {
                 if let Some(v) = nums(&args, 3, &[]) {
-                    record(&s, name, Shape::Circle { x: v[0], y: v[1], r: v[2], filled });
+                    record(
+                        &s,
+                        name,
+                        Shape::Circle {
+                            x: v[0],
+                            y: v[1],
+                            r: v[2],
+                            filled,
+                        },
+                    );
                 }
                 Ok(())
             })?,
@@ -308,7 +356,15 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
                     record(
                         &s,
                         name,
-                        Shape::Triangle { x1: v[0], y1: v[1], x2: v[2], y2: v[3], x3: v[4], y3: v[5], filled },
+                        Shape::Triangle {
+                            x1: v[0],
+                            y1: v[1],
+                            x2: v[2],
+                            y2: v[3],
+                            x3: v[4],
+                            y3: v[5],
+                            filled,
+                        },
                     );
                 }
                 Ok(())
@@ -321,11 +377,19 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
     screen.set(
         "drawText",
         lua.create_function(move |_, args: LuaMultiValue| {
-            if args.len() >= 3 {
-                if let Some(v) = nums(&args, 2, &[]) {
-                    let text: String = ts.call(arg(&args, 2))?;
-                    record(&s, "drawText", Shape::Text { x: v[0], y: v[1], text });
-                }
+            if args.len() >= 3
+                && let Some(v) = nums(&args, 2, &[])
+            {
+                let text: String = ts.call(arg(&args, 2))?;
+                record(
+                    &s,
+                    "drawText",
+                    Shape::Text {
+                        x: v[0],
+                        y: v[1],
+                        text,
+                    },
+                );
             }
             Ok(())
         })?,
@@ -339,14 +403,28 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
             if args.len() < 5 {
                 return Ok(());
             }
-            let Some(v) = nums(&args, 4, &[]) else { return Ok(()) };
+            let Some(v) = nums(&args, 4, &[]) else {
+                return Ok(());
+            };
             let text: String = ts.call(arg(&args, 4))?;
             let h_align = args.get(5).and_then(num).unwrap_or(-1.0);
             let v_align = args.get(6).and_then(num).unwrap_or(-1.0);
             if !h_align.is_finite() || !v_align.is_finite() {
                 return Ok(());
             }
-            record(&s, "drawTextBox", Shape::TextBox { x: v[0], y: v[1], w: v[2], h: v[3], text, h_align, v_align });
+            record(
+                &s,
+                "drawTextBox",
+                Shape::TextBox {
+                    x: v[0],
+                    y: v[1],
+                    w: v[2],
+                    h: v[3],
+                    text,
+                    h_align,
+                    v_align,
+                },
+            );
             Ok(())
         })?,
     )?;
@@ -357,7 +435,16 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
         lua.create_function(move |_, args: LuaMultiValue| {
             if let Some(v) = nums(&args, 3, &[]) {
                 let colors = s.borrow().map_colors;
-                record(&s, "drawMap", Shape::Map { x: v[0], y: v[1], zoom: v[2].clamp(map::ZOOM_MIN, map::ZOOM_MAX), colors });
+                record(
+                    &s,
+                    "drawMap",
+                    Shape::Map {
+                        x: v[0],
+                        y: v[1],
+                        zoom: v[2].clamp(map::ZOOM_MIN, map::ZOOM_MAX),
+                        colors,
+                    },
+                );
             }
             Ok(())
         })?,
@@ -366,12 +453,24 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
     let s = st.clone();
     screen.set(
         "getWidth",
-        lua.create_function(move |_, ()| Ok(if in_draw(&s, "getWidth") { s.borrow().screen_w } else { 0 }))?,
+        lua.create_function(move |_, ()| {
+            Ok(if in_draw(&s, "getWidth") {
+                s.borrow().screen_w
+            } else {
+                0
+            })
+        })?,
     )?;
     let s = st.clone();
     screen.set(
         "getHeight",
-        lua.create_function(move |_, ()| Ok(if in_draw(&s, "getHeight") { s.borrow().screen_h } else { 0 }))?,
+        lua.create_function(move |_, ()| {
+            Ok(if in_draw(&s, "getHeight") {
+                s.borrow().screen_h
+            } else {
+                0
+            })
+        })?,
     )?;
     g.set("screen", screen)?;
 
@@ -414,7 +513,9 @@ pub fn register(lua: &Lua, st: &St) -> LuaResult<()> {
             let port = num(&port).unwrap_or(0.0);
             let mut st = s.borrow_mut();
             if !path.starts_with('/') {
-                st.warn_once("http-slash", || tr_args("warn-http-slash", &[("path", path.clone())]));
+                st.warn_once("http-slash", || {
+                    tr_args("warn-http-slash", &[("path", path.clone())])
+                });
             }
             st.http_queue.push_back(HttpRequest { port, path });
             Ok(())
@@ -478,11 +579,20 @@ fn bad_channel(st: &St, func: &str, index: &LuaValue) {
         LuaValue::String(s) => format!("\"{}\"", s.to_string_lossy()),
         other => other.type_name().to_owned(),
     };
-    st.borrow_mut().warn_once(&format!("bad-channel:{func}:{shown}"), || tr_args("warn-bad-channel", &[("func", func.to_owned()), ("index", shown.clone())]));
+    st.borrow_mut()
+        .warn_once(&format!("bad-channel:{func}:{shown}"), || {
+            tr_args(
+                "warn-bad-channel",
+                &[("func", func.to_owned()), ("index", shown.clone())],
+            )
+        });
 }
 
 fn missing_property(st: &St, func: &str, label: &str) {
     st.borrow_mut().warn_once(&format!("prop:{label}"), || {
-        tr_args("warn-missing-property", &[("func", func.to_owned()), ("label", label.to_owned())])
+        tr_args(
+            "warn-missing-property",
+            &[("func", func.to_owned()), ("label", label.to_owned())],
+        )
     });
 }

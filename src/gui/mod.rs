@@ -13,7 +13,10 @@ use crate::locale::{tr, tr_args};
 use crate::screen::MonitorSize;
 use crate::screen::raster::{Canvas, RenderOptions, Renderer};
 use crate::sim::touch::Touch;
-use crate::sim::{CHANNEL_COUNT, CHAR_LIMIT, Composite, Config, LogEntry, LogLevel, PropValue, Simulator, TICKS_PER_SECOND};
+use crate::sim::{
+    CHANNEL_COUNT, CHAR_LIMIT, Composite, Config, LogEntry, LogLevel, PropValue, Simulator,
+    TICKS_PER_SECOND,
+};
 
 /// Output history kept for the per-channel plots (4 seconds at 60 ticks/s).
 const HISTORY_LEN: usize = 240;
@@ -29,16 +32,26 @@ pub struct LaunchOptions {
     pub inputs: Composite,
     pub allow_http: bool,
     pub color_correction: bool,
+    /// Start with the monitor touch composite wired into the inputs.
+    pub touch_composite: bool,
+    /// Hold touch input 1 at this pixel until the monitor is clicked.
+    pub touch: Option<(f64, f64)>,
     /// Save a window screenshot after a short delay, then exit.
     pub screenshot: Option<PathBuf>,
 }
 
 pub fn run(opts: LaunchOptions) -> eframe::Result<()> {
     let options = NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_title(tr("app-title")),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 800.0])
+            .with_title(tr("app-title")),
         ..Default::default()
     };
-    eframe::run_native(&tr("app-title"), options, Box::new(|_cc| Ok(Box::new(App::new(opts)))))
+    eframe::run_native(
+        &tr("app-title"),
+        options,
+        Box::new(|_cc| Ok(Box::new(App::new(opts)))),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +91,7 @@ pub(crate) struct AppState {
     pub monitor: MonitorSize,
     pub touch_enabled: bool,
     pub touch: Touch,
+    pub pinned_touch: bool,
     pub hover_pixel: Option<(i32, i32)>,
     pub color_correction: bool,
     pub allow_http: bool,
@@ -114,8 +128,15 @@ impl AppState {
             props: opts.properties.clone(),
             props_dirty: false,
             monitor: opts.monitor,
-            touch_enabled: true,
-            touch: Touch::default(),
+            touch_enabled: opts.touch.is_some() || opts.touch_composite,
+            touch: {
+                let mut t = Touch::default();
+                if let Some(p) = opts.touch {
+                    t.update(0, true, Some(p));
+                }
+                t
+            },
+            pinned_touch: opts.touch.is_some(),
             hover_pixel: None,
             color_correction: opts.color_correction,
             allow_http: opts.allow_http,
@@ -143,14 +164,19 @@ impl AppState {
 
     fn info(&mut self, text: String) {
         let tick = self.sim.as_ref().map(|s| s.tick_count()).unwrap_or(0);
-        self.push_log([LogEntry { tick, level: LogLevel::Info, text }]);
+        self.push_log([LogEntry {
+            tick,
+            level: LogLevel::Info,
+            text,
+        }]);
     }
 
     /// The composite the script actually sees: user inputs with the monitor touch channels on top.
     pub fn effective_inputs(&self) -> Composite {
         let mut c = self.inputs.clone();
         if self.touch_enabled {
-            self.touch.apply(&mut c, self.monitor.width(), self.monitor.height());
+            self.touch
+                .apply(&mut c, self.monitor.width(), self.monitor.height());
         }
         c
     }
@@ -162,20 +188,35 @@ impl AppState {
     }
 
     pub fn reload(&mut self) {
-        let Some(path) = self.script_path.clone() else { return };
+        let Some(path) = self.script_path.clone() else {
+            return;
+        };
         self.last_mtime = mtime(&path);
         let source = match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) => {
-                let msg = tr_args("error-reading-script", &[("file", path.display().to_string()), ("error", e.to_string())]);
-                self.push_log([LogEntry { tick: 0, level: LogLevel::Error, text: msg.clone() }]);
+                let msg = tr_args(
+                    "error-reading-script",
+                    &[
+                        ("file", path.display().to_string()),
+                        ("error", e.to_string()),
+                    ],
+                );
+                self.push_log([LogEntry {
+                    tick: 0,
+                    level: LogLevel::Error,
+                    text: msg.clone(),
+                }]);
                 self.status = Status::Error(msg);
                 self.sim = None;
                 return;
             }
         };
         self.source_chars = source.chars().count();
-        let mut sim = match Simulator::new(Config { allow_http: self.allow_http, ..Config::default() }) {
+        let mut sim = match Simulator::new(Config {
+            allow_http: self.allow_http,
+            ..Config::default()
+        }) {
             Ok(s) => s,
             Err(e) => {
                 self.status = Status::Error(e.to_string());
@@ -188,7 +229,10 @@ impl AppState {
         for h in &mut self.history {
             h.clear();
         }
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         self.info(tr_args("log-reloaded", &[("file", name.clone())]));
         let result = sim.load(&source, &name);
         let log = sim.take_log();
@@ -272,7 +316,9 @@ impl AppState {
     /// Call onDraw (also while paused: the game keeps drawing when paused) and upload the frame.
     fn render_screen(&mut self, ctx: &egui::Context) {
         let (w, h) = (self.monitor.width(), self.monitor.height());
-        let opts = RenderOptions { color_correction: self.color_correction };
+        let opts = RenderOptions {
+            color_correction: self.color_correction,
+        };
         if self.running() {
             let sim = self.sim.as_mut().unwrap();
             let result = sim.draw(w, h);
@@ -285,38 +331,69 @@ impl AppState {
         } else if self.canvas.width != w || self.canvas.height != h {
             self.canvas = Canvas::new(w, h);
         }
-        let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &self.canvas.pixels);
+        let image =
+            egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &self.canvas.pixels);
         match &mut self.texture {
             Some(t) => t.set(image, egui::TextureOptions::NEAREST),
-            None => self.texture = Some(ctx.load_texture("monitor", image, egui::TextureOptions::NEAREST)),
+            None => {
+                self.texture =
+                    Some(ctx.load_texture("monitor", image, egui::TextureOptions::NEAREST))
+            }
         }
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(tr("toolbar-script"));
-            let edit = ui.add(egui::TextEdit::singleline(&mut self.path_input).desired_width(360.0).hint_text(tr("toolbar-script-hint")));
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.path_input)
+                    .desired_width(360.0)
+                    .hint_text(tr("toolbar-script-hint")),
+            );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if ui.button(tr("toolbar-load")).clicked() || enter {
                 let p = PathBuf::from(self.path_input.trim());
                 self.load_script(p);
             }
-            if ui.add_enabled(self.script_path.is_some(), egui::Button::new(tr("toolbar-reload"))).on_hover_text(tr("toolbar-reload-tip")).clicked() {
+            if ui
+                .add_enabled(
+                    self.script_path.is_some(),
+                    egui::Button::new(tr("toolbar-reload")),
+                )
+                .on_hover_text(tr("toolbar-reload-tip"))
+                .clicked()
+            {
                 self.reload();
             }
-            ui.checkbox(&mut self.auto_reload, tr("toolbar-auto-reload")).on_hover_text(tr("toolbar-auto-reload-tip"));
+            ui.checkbox(&mut self.auto_reload, tr("toolbar-auto-reload"))
+                .on_hover_text(tr("toolbar-auto-reload-tip"));
             ui.separator();
-            let pause_label = if self.paused { tr("toolbar-resume") } else { tr("toolbar-pause") };
+            let pause_label = if self.paused {
+                tr("toolbar-resume")
+            } else {
+                tr("toolbar-pause")
+            };
             if ui.button(pause_label).clicked() {
                 self.paused = !self.paused;
             }
-            if ui.add_enabled(self.paused && self.running(), egui::Button::new(tr("toolbar-step"))).on_hover_text(tr("toolbar-step-tip")).clicked() {
+            if ui
+                .add_enabled(
+                    self.paused && self.running(),
+                    egui::Button::new(tr("toolbar-step")),
+                )
+                .on_hover_text(tr("toolbar-step-tip"))
+                .clicked()
+            {
                 self.step_requested = true;
             }
         });
         ui.horizontal(|ui| {
             let mut http = self.allow_http;
-            if ui.checkbox(&mut http, tr("toolbar-allow-http")).on_hover_text(tr("toolbar-allow-http-tip")).changed() {
+            if ui
+                .checkbox(&mut http, tr("toolbar-allow-http"))
+                .on_hover_text(tr("toolbar-allow-http-tip"))
+                .changed()
+            {
                 self.allow_http = http;
                 if let Some(sim) = &mut self.sim {
                     sim.config.allow_http = http;
@@ -326,16 +403,25 @@ impl AppState {
             let tick = self.sim.as_ref().map(|s| s.tick_count()).unwrap_or(0);
             ui.label(tr_args("status-tick", &[("tick", tick.to_string())]));
             ui.separator();
-            let chars = tr_args("status-chars", &[("count", self.source_chars.to_string()), ("limit", CHAR_LIMIT.to_string())]);
+            let chars = tr_args(
+                "status-chars",
+                &[
+                    ("count", self.source_chars.to_string()),
+                    ("limit", CHAR_LIMIT.to_string()),
+                ],
+            );
             if self.source_chars > CHAR_LIMIT {
-                ui.colored_label(egui::Color32::from_rgb(230, 160, 60), chars).on_hover_text(tr("status-chars-tip"));
+                ui.colored_label(egui::Color32::from_rgb(230, 160, 60), chars)
+                    .on_hover_text(tr("status-chars-tip"));
             } else {
                 ui.label(chars).on_hover_text(tr("status-chars-tip"));
             }
             ui.separator();
             let (text, color) = match &self.status {
                 Status::NoScript => (tr("status-no-script"), ui.visuals().weak_text_color()),
-                Status::Running if self.paused => (tr("status-paused"), egui::Color32::from_rgb(230, 200, 80)),
+                Status::Running if self.paused => {
+                    (tr("status-paused"), egui::Color32::from_rgb(230, 200, 80))
+                }
                 Status::Running => (tr("status-running"), egui::Color32::from_rgb(110, 200, 110)),
                 Status::Error(_) => (tr("status-error"), egui::Color32::from_rgb(240, 90, 90)),
             };
@@ -352,7 +438,7 @@ struct App {
     dock: DockState<Tab>,
     state: AppState,
     screenshot: Option<PathBuf>,
-    frames: u64,
+    started: Instant,
     screenshot_requested: bool,
 }
 
@@ -360,7 +446,8 @@ impl App {
     fn new(opts: LaunchOptions) -> Self {
         let mut dock = DockState::new(vec![Tab::Screen]);
         let surface = dock.main_surface_mut();
-        let [left, right] = surface.split_right(NodeIndex::root(), 0.56, vec![Tab::Inputs, Tab::Properties]);
+        let [left, right] =
+            surface.split_right(NodeIndex::root(), 0.56, vec![Tab::Inputs, Tab::Properties]);
         let [_, _] = surface.split_below(right, 0.55, vec![Tab::Outputs]);
         let [_, _] = surface.split_below(left, 0.72, vec![Tab::Console]);
 
@@ -369,13 +456,20 @@ impl App {
         if let Some(p) = opts.script.clone() {
             state.load_script(p);
         }
-        Self { dock, state, screenshot: opts.screenshot, frames: 0, screenshot_requested: false }
+        Self {
+            dock,
+            state,
+            screenshot: opts.screenshot,
+            started: Instant::now(),
+            screenshot_requested: false,
+        }
     }
 
     fn handle_screenshot(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.screenshot.clone() else { return };
-        self.frames += 1;
-        if self.frames == 150 && !self.screenshot_requested {
+        let Some(path) = self.screenshot.clone() else {
+            return;
+        };
+        if self.started.elapsed() > Duration::from_secs(4) && !self.screenshot_requested {
             self.screenshot_requested = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }
@@ -387,7 +481,11 @@ impl App {
         });
         if let Some(image) = shot {
             let [w, h] = image.size;
-            let canvas = Canvas { width: w as u32, height: h as u32, pixels: image.as_raw().to_vec() };
+            let canvas = Canvas {
+                width: w as u32,
+                height: h as u32,
+                pixels: image.as_raw().to_vec(),
+            };
             if let Err(e) = canvas.write_png(&path, 1) {
                 eprintln!("{e}");
             }
@@ -414,16 +512,23 @@ impl eframe::App for App {
             let e = e.clone();
             egui::TopBottomPanel::top("error").show(ctx, |ui| {
                 ui.colored_label(egui::Color32::from_rgb(240, 90, 90), tr("error-banner"));
-                egui::ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(e).monospace()).wrap());
-                });
+                egui::ScrollArea::vertical()
+                    .max_height(90.0)
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(e).monospace()).wrap());
+                    });
             });
         }
         DockArea::new(&mut self.dock)
             .style(Style::from_egui(ctx.style().as_ref()))
             .show_close_buttons(false)
             .show_leaf_close_all_buttons(false)
-            .show(ctx, &mut tabs::Viewer { app: &mut self.state });
+            .show(
+                ctx,
+                &mut tabs::Viewer {
+                    app: &mut self.state,
+                },
+            );
 
         self.handle_screenshot(ctx);
         ctx.request_repaint();

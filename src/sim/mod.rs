@@ -29,7 +29,9 @@ pub const CHAR_LIMIT: usize = 4096;
 
 /// Globals the game exposes. The in-game help lists pairs, ipairs, next, tostring, tonumber and the
 /// math/table/string libraries; `type` also works (Japanese wiki, LifeBoatAPI, Pony IDE).
-pub const ALLOWED_GLOBALS: [&str; 9] = ["pairs", "ipairs", "next", "tostring", "tonumber", "type", "math", "table", "string"];
+pub const ALLOWED_GLOBALS: [&str; 9] = [
+    "pairs", "ipairs", "next", "tostring", "tonumber", "type", "math", "table", "string",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -72,7 +74,11 @@ impl PropValue {
         match s {
             "true" => PropValue::Bool(true),
             "false" => PropValue::Bool(false),
-            _ => s.trim().parse::<f64>().map(PropValue::Number).unwrap_or_else(|_| PropValue::Text(s.to_owned())),
+            _ => s
+                .trim()
+                .parse::<f64>()
+                .map(PropValue::Number)
+                .unwrap_or_else(|_| PropValue::Text(s.to_owned())),
         }
     }
 }
@@ -86,7 +92,10 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { allow_http: false, timeout: DEFAULT_TIMEOUT }
+        Self {
+            allow_http: false,
+            timeout: DEFAULT_TIMEOUT,
+        }
     }
 }
 
@@ -132,7 +141,11 @@ impl State {
 
     pub fn log(&mut self, level: LogLevel, text: impl Into<String>) {
         let tick = self.tick;
-        self.log.push(LogEntry { tick, level, text: text.into() });
+        self.log.push(LogEntry {
+            tick,
+            level,
+            text: text.into(),
+        });
     }
 
     /// Log a warning only the first time `key` is seen.
@@ -144,7 +157,10 @@ impl State {
     }
 
     pub fn property(&self, label: &str) -> Option<&PropValue> {
-        self.properties.iter().find(|(k, _)| k == label).map(|(_, v)| v)
+        self.properties
+            .iter()
+            .find(|(k, _)| k == label)
+            .map(|(_, v)| v)
     }
 }
 
@@ -158,7 +174,10 @@ pub struct Simulator {
 
 impl Simulator {
     pub fn new(config: Config) -> LuaResult<Self> {
-        let lua = Lua::new_with(LuaStdLib::MATH | LuaStdLib::STRING | LuaStdLib::TABLE, LuaOptions::default())?;
+        let lua = Lua::new_with(
+            LuaStdLib::MATH | LuaStdLib::STRING | LuaStdLib::TABLE,
+            LuaOptions::default(),
+        )?;
         // Scripts cannot exhaust the host's memory (e.g. string.rep("x", 1e12)).
         lua.set_memory_limit(256 * 1024 * 1024)?;
         let state = Rc::new(RefCell::new(State::new()));
@@ -167,15 +186,30 @@ impl Simulator {
 
         // Execution time limit.
         let hook_state = state.clone();
-        lua.set_hook(LuaHookTriggers::new().every_nth_instruction(1000), move |_lua, _debug| {
-            let (deadline, limit) = hook_state.try_borrow().map(|s| (s.deadline, s.timeout_ms)).unwrap_or((None, 0));
-            match deadline {
-                Some(d) if Instant::now() > d => Err(LuaError::runtime(tr_args("error-timeout", &[("ms", limit.to_string())]))),
-                _ => Ok(LuaVmState::Continue),
-            }
-        })?;
+        lua.set_hook(
+            LuaHookTriggers::new().every_nth_instruction(1000),
+            move |_lua, _debug| {
+                let (deadline, limit) = hook_state
+                    .try_borrow()
+                    .map(|s| (s.deadline, s.timeout_ms))
+                    .unwrap_or((None, 0));
+                match deadline {
+                    Some(d) if Instant::now() > d => Err(LuaError::runtime(tr_args(
+                        "error-timeout",
+                        &[("ms", limit.to_string())],
+                    ))),
+                    _ => Ok(LuaVmState::Continue),
+                }
+            },
+        )?;
 
-        Ok(Self { lua, state, http: HttpClient::default(), config, loaded: false })
+        Ok(Self {
+            lua,
+            state,
+            http: HttpClient::default(),
+            config,
+            loaded: false,
+        })
     }
 
     /// Compile and run the script's top level. Properties should be set before this, since
@@ -183,9 +217,13 @@ impl Simulator {
     pub fn load(&mut self, source: &str, chunk_name: &str) -> Result<(), String> {
         if source.chars().count() > CHAR_LIMIT {
             let n = source.chars().count();
-            self.state
-                .borrow_mut()
-                .log(LogLevel::Warning, tr_args("warn-char-limit", &[("count", n.to_string()), ("limit", CHAR_LIMIT.to_string())]));
+            self.state.borrow_mut().log(
+                LogLevel::Warning,
+                tr_args(
+                    "warn-char-limit",
+                    &[("count", n.to_string()), ("limit", CHAR_LIMIT.to_string())],
+                ),
+            );
         }
         let chunk = self.lua.load(source).set_name(format!("@{chunk_name}"));
         let result = self.run(Phase::Load, |_| chunk.exec());
@@ -214,7 +252,11 @@ impl Simulator {
     }
 
     fn global_fn(&self, name: &str) -> Option<LuaFunction> {
-        self.lua.globals().get::<Option<LuaFunction>>(name).ok().flatten()
+        self.lua
+            .globals()
+            .get::<Option<LuaFunction>>(name)
+            .ok()
+            .flatten()
     }
 
     /// Run one logic tick: deliver HTTP replies, call `onTick`, then send at most one queued
@@ -226,8 +268,14 @@ impl Simulator {
             if let Some(f) = self.global_fn("httpReply") {
                 // Hand the port back as an integer when it is one (8080, not 8080.0).
                 let p = reply.port;
-                let port = if p.fract() == 0.0 && p.abs() < 1e15 { LuaValue::Integer(p as i64) } else { LuaValue::Number(p) };
-                self.run(Phase::HttpReply, |_| f.call::<()>((port, reply.request.clone(), reply.body.clone())))?;
+                let port = if p.fract() == 0.0 && p.abs() < 1e15 {
+                    LuaValue::Integer(p as i64)
+                } else {
+                    LuaValue::Number(p)
+                };
+                self.run(Phase::HttpReply, |_| {
+                    f.call::<()>((port, reply.request.clone(), reply.body.clone()))
+                })?;
             }
         }
 
@@ -239,7 +287,10 @@ impl Simulator {
         if let Some(req) = next {
             if !self.config.allow_http {
                 self.state.borrow_mut().warn_once("http-disabled", || {
-                    tr_args("warn-http-disabled", &[("port", req.port.to_string()), ("path", req.path.clone())])
+                    tr_args(
+                        "warn-http-disabled",
+                        &[("port", req.port.to_string()), ("path", req.path.clone())],
+                    )
                 });
             }
             self.http.send(req, self.config.allow_http);

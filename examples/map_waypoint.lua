@@ -1,6 +1,6 @@
 -- Map with a touch waypoint.
 -- Inputs: monitor touch composite (numbers 1-6, on/off 1-2) plus GPS X / GPS Y / compass
--- (turns, 0-1) on number channels 7, 8 and 9. Tap the map to drop a waypoint; number output 1
+-- (turns, 0-1) on number channels 7, 8 and 9. In the simulator, tick "Touch" above the monitor. Tap the map to drop a waypoint; number output 1
 -- is the distance to it in metres.
 -- Properties:
 --   "Zoom"               number  (km across the screen, 0.1 - 50)

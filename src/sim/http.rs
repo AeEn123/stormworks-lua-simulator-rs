@@ -32,7 +32,11 @@ pub struct HttpClient {
 impl Default for HttpClient {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Self { tx, rx, timeout: Duration::from_secs(5) }
+        Self {
+            tx,
+            rx,
+            timeout: Duration::from_secs(5),
+        }
     }
 }
 
@@ -42,13 +46,21 @@ impl HttpClient {
     pub fn send(&self, req: HttpRequest, allowed: bool) {
         let tx = self.tx.clone();
         if !allowed {
-            let _ = tx.send(HttpResponse { port: req.port, request: req.path, body: CONNECTION_REFUSED.into() });
+            let _ = tx.send(HttpResponse {
+                port: req.port,
+                request: req.path,
+                body: CONNECTION_REFUSED.into(),
+            });
             return;
         }
         let timeout = self.timeout;
         std::thread::spawn(move || {
             let body = get(req.port, &req.path, timeout);
-            let _ = tx.send(HttpResponse { port: req.port, request: req.path, body });
+            let _ = tx.send(HttpResponse {
+                port: req.port,
+                request: req.path,
+                body,
+            });
         });
     }
 
@@ -68,13 +80,20 @@ fn get(port: f64, path: &str, timeout: Duration) -> String {
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
     // HTTP/1.0 so servers answer without chunked encoding and close the connection.
-    let request = format!("GET {path} HTTP/1.0\r\nHost: localhost:{}\r\nConnection: close\r\n\r\n", port as u16);
+    let request = format!(
+        "GET {path} HTTP/1.0\r\nHost: localhost:{}\r\nConnection: close\r\n\r\n",
+        port as u16
+    );
     if stream.write_all(request.as_bytes()).is_err() {
         return CONNECTION_REFUSED.into();
     }
     let mut raw = Vec::new();
     let _ = stream.read_to_end(&mut raw);
-    let body_start = raw.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4).unwrap_or(raw.len());
+    let body_start = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|p| p + 4)
+        .unwrap_or(raw.len());
     String::from_utf8_lossy(&raw[body_start..]).into_owned()
 }
 
@@ -86,8 +105,15 @@ mod tests {
     #[test]
     fn refused_when_nothing_listens() {
         // Bind then drop to find a port that is (very likely) closed.
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert_eq!(get(port as f64, "/x", Duration::from_secs(1)), CONNECTION_REFUSED);
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert_eq!(
+            get(port as f64, "/x", Duration::from_secs(1)),
+            CONNECTION_REFUSED
+        );
         assert_eq!(get(0.0, "/x", Duration::from_secs(1)), CONNECTION_REFUSED);
     }
 
@@ -100,18 +126,35 @@ mod tests {
             let mut buf = [0u8; 512];
             let n = s.read(&mut buf).unwrap();
             let req = String::from_utf8_lossy(&buf[..n]).into_owned();
-            s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello").unwrap();
+            s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+                .unwrap();
             req
         });
-        assert_eq!(get(port as f64, "/ping?a=1", Duration::from_secs(2)), "hello");
+        assert_eq!(
+            get(port as f64, "/ping?a=1", Duration::from_secs(2)),
+            "hello"
+        );
         assert!(server.join().unwrap().starts_with("GET /ping?a=1 HTTP/1.0"));
     }
 
     #[test]
     fn disabled_replies_refused() {
         let c = HttpClient::default();
-        c.send(HttpRequest { port: 80.0, path: "/a".into() }, false);
+        c.send(
+            HttpRequest {
+                port: 80.0,
+                path: "/a".into(),
+            },
+            false,
+        );
         let r = c.poll();
-        assert_eq!(r, vec![HttpResponse { port: 80.0, request: "/a".into(), body: CONNECTION_REFUSED.into() }]);
+        assert_eq!(
+            r,
+            vec![HttpResponse {
+                port: 80.0,
+                request: "/a".into(),
+                body: CONNECTION_REFUSED.into()
+            }]
+        );
     }
 }

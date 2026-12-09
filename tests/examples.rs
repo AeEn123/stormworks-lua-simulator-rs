@@ -10,7 +10,11 @@ fn example(name: &str) -> String {
 
 fn no_errors_or_warnings(r: &stormworks_lua_simulator_rs::headless::Report) {
     assert!(r.error.is_none(), "{:?}", r.error);
-    let bad: Vec<_> = r.log.iter().filter(|l| matches!(l.level, LogLevel::Error | LogLevel::Warning)).collect();
+    let bad: Vec<_> = r
+        .log
+        .iter()
+        .filter(|l| matches!(l.level, LogLevel::Error | LogLevel::Warning))
+        .collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
 
@@ -37,16 +41,34 @@ fn gauge() {
 
 #[test]
 fn touch_button_toggles_on_press() {
-    let opts = RunOptions { ticks: 3, monitor: MonitorSize::new(2, 1), touch: Some((30.0, 16.0)), ..Default::default() };
-    let r = run_source(&example("touch_button.lua"), "touch_button.lua", &opts, |_| {});
+    let opts = RunOptions {
+        ticks: 3,
+        monitor: MonitorSize::new(2, 1),
+        touch: Some((30.0, 16.0)),
+        ..Default::default()
+    };
+    let r = run_source(
+        &example("touch_button.lua"),
+        "touch_button.lua",
+        &opts,
+        |_| {},
+    );
     no_errors_or_warnings(&r);
     // Held for 3 ticks = one press.
     assert!(r.outputs.bools[0]);
     assert_eq!(r.outputs.numbers[0], 1.0);
 
     // Touching outside the button does nothing.
-    let opts = RunOptions { touch: Some((1.0, 1.0)), ..opts };
-    let r = run_source(&example("touch_button.lua"), "touch_button.lua", &opts, |_| {});
+    let opts = RunOptions {
+        touch: Some((1.0, 1.0)),
+        ..opts
+    };
+    let r = run_source(
+        &example("touch_button.lua"),
+        "touch_button.lua",
+        &opts,
+        |_| {},
+    );
     assert!(!r.outputs.bools[0]);
 }
 
@@ -63,17 +85,40 @@ fn map_waypoint_uses_properties_and_map() {
         ],
         ..Default::default()
     };
-    let r = run_source(&example("map_waypoint.lua"), "map_waypoint.lua", &opts, |_| {});
+    let r = run_source(
+        &example("map_waypoint.lua"),
+        "map_waypoint.lua",
+        &opts,
+        |_| {},
+    );
     no_errors_or_warnings(&r);
     // Touch at the right edge of a 96 px screen with 1 km zoom = 500 m east of the vehicle.
-    assert!((r.outputs.numbers[0] - 500.0).abs() < 1e-6, "{}", r.outputs.numbers[0]);
+    assert!(
+        (r.outputs.numbers[0] - 500.0).abs() < 1e-6,
+        "{}",
+        r.outputs.numbers[0]
+    );
 }
 
 #[test]
 fn http_counter_without_server() {
-    let opts = RunOptions { ticks: 30, ..Default::default() };
-    let r = run_source(&example("http_counter.lua"), "http_counter.lua", &opts, |_| {});
+    let opts = RunOptions {
+        ticks: 30,
+        ..Default::default()
+    };
+    let r = run_source(
+        &example("http_counter.lua"),
+        "http_counter.lua",
+        &opts,
+        |_| {},
+    );
     assert!(r.error.is_none(), "{:?}", r.error);
     // HTTP is off by default, so the reply is the game's "no server" message.
-    assert!(r.log.iter().any(|l| l.level == LogLevel::Script && l.text.contains("connect(): Connection refused")), "{:?}", r.log);
+    assert!(
+        r.log.iter().any(
+            |l| l.level == LogLevel::Script && l.text.contains("connect(): Connection refused")
+        ),
+        "{:?}",
+        r.log
+    );
 }

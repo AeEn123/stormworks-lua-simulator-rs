@@ -18,14 +18,36 @@ fn metres_per_pixel(zoom: f64, screen_w: f64) -> f64 {
     zoom.clamp(ZOOM_MIN, ZOOM_MAX) * 1000.0 / screen_w
 }
 
-pub fn screen_to_map(map_x: f64, map_y: f64, zoom: f64, screen_w: f64, screen_h: f64, px: f64, py: f64) -> (f64, f64) {
+pub fn screen_to_map(
+    map_x: f64,
+    map_y: f64,
+    zoom: f64,
+    screen_w: f64,
+    screen_h: f64,
+    px: f64,
+    py: f64,
+) -> (f64, f64) {
     let m = metres_per_pixel(zoom, screen_w);
-    (map_x + (px - screen_w / 2.0) * m, map_y - (py - screen_h / 2.0) * m)
+    (
+        map_x + (px - screen_w / 2.0) * m,
+        map_y - (py - screen_h / 2.0) * m,
+    )
 }
 
-pub fn map_to_screen(map_x: f64, map_y: f64, zoom: f64, screen_w: f64, screen_h: f64, wx: f64, wy: f64) -> (f64, f64) {
+pub fn map_to_screen(
+    map_x: f64,
+    map_y: f64,
+    zoom: f64,
+    screen_w: f64,
+    screen_h: f64,
+    wx: f64,
+    wy: f64,
+) -> (f64, f64) {
     let m = metres_per_pixel(zoom, screen_w);
-    (screen_w / 2.0 + (wx - map_x) / m, screen_h / 2.0 - (wy - map_y) / m)
+    (
+        screen_w / 2.0 + (wx - map_x) / m,
+        screen_h / 2.0 - (wy - map_y) / m,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,7 +78,9 @@ impl Terrain {
 }
 
 fn hash(x: i64, y: i64, seed: u64) -> f64 {
-    let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ seed;
+    let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ seed;
     h ^= h >> 31;
     h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h ^= h >> 29;
@@ -106,7 +130,11 @@ pub fn terrain_at(wx: f64, wy: f64) -> Terrain {
         return Terrain::Snow;
     }
     if h > 0.3 {
-        return if detail > 0.55 { Terrain::Gravel } else { Terrain::Rock };
+        return if detail > 0.55 {
+            Terrain::Gravel
+        } else {
+            Terrain::Rock
+        };
     }
     if detail > 0.62 {
         Terrain::Land
@@ -129,14 +157,23 @@ mod tests {
     #[test]
     fn centre_and_scale() {
         // Centre pixel maps to the map centre.
-        assert_eq!(screen_to_map(100.0, 200.0, 1.0, 64.0, 32.0, 32.0, 16.0), (100.0, 200.0));
+        assert_eq!(
+            screen_to_map(100.0, 200.0, 1.0, 64.0, 32.0, 32.0, 16.0),
+            (100.0, 200.0)
+        );
         // zoom 1 on a 64 px wide screen: the full width is 1000 m.
-        assert_eq!(screen_to_map(0.0, 0.0, 1.0, 64.0, 32.0, 64.0, 16.0), (500.0, 0.0));
+        assert_eq!(
+            screen_to_map(0.0, 0.0, 1.0, 64.0, 32.0, 64.0, 16.0),
+            (500.0, 0.0)
+        );
         // North is up.
         let (_, py) = map_to_screen(0.0, 0.0, 1.0, 64.0, 64.0, 0.0, 100.0);
         assert!(py < 32.0);
         // Zoom is clamped.
-        assert_eq!(screen_to_map(0.0, 0.0, 500.0, 64.0, 32.0, 64.0, 16.0), (25000.0, 0.0));
+        assert_eq!(
+            screen_to_map(0.0, 0.0, 500.0, 64.0, 32.0, 64.0, 16.0),
+            (25000.0, 0.0)
+        );
     }
 
     #[test]

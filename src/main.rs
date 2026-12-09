@@ -43,9 +43,13 @@ struct Args {
     #[arg(long = "bool", value_name = "CH=BOOL")]
     bools: Vec<String>,
 
-    /// Hold monitor touch input 1 at pixel X,Y (headless)
+    /// Hold monitor touch input 1 at pixel X,Y (in the GUI: until you click the monitor)
     #[arg(long, value_name = "X,Y")]
     touch: Option<String>,
+
+    /// Start with the monitor's touch composite wired into the inputs (GUI; --touch implies it)
+    #[arg(long)]
+    touch_composite: bool,
 
     /// Allow async.httpGet to make real requests to 127.0.0.1 (off by default)
     #[arg(long)]
@@ -73,7 +77,8 @@ fn parse_monitor(s: &str) -> Result<MonitorSize, String> {
 }
 
 fn split_pair(s: &str) -> Result<(&str, &str), String> {
-    s.split_once('=').ok_or_else(|| format!("expected NAME=VALUE, got '{s}'"))
+    s.split_once('=')
+        .ok_or_else(|| format!("expected NAME=VALUE, got '{s}'"))
 }
 
 fn build(args: &Args) -> Result<(Vec<(String, PropValue)>, Composite, Option<(f64, f64)>), String> {
@@ -105,8 +110,13 @@ fn build(args: &Args) -> Result<(Vec<(String, PropValue)>, Composite, Option<(f6
     }
     let touch = match &args.touch {
         Some(t) => {
-            let (x, y) = t.split_once(',').ok_or_else(|| format!("expected X,Y, got '{t}'"))?;
-            Some((x.trim().parse().map_err(|_| "bad touch X")?, y.trim().parse().map_err(|_| "bad touch Y")?))
+            let (x, y) = t
+                .split_once(',')
+                .ok_or_else(|| format!("expected X,Y, got '{t}'"))?;
+            Some((
+                x.trim().parse().map_err(|_| "bad touch X")?,
+                y.trim().parse().map_err(|_| "bad touch Y")?,
+            ))
         }
         None => None,
     };
@@ -150,6 +160,8 @@ fn main() {
         inputs,
         allow_http: args.allow_http,
         color_correction: !args.no_color_correction,
+        touch,
+        touch_composite: args.touch_composite,
         screenshot: args.gui_screenshot,
     };
     if let Err(e) = gui::run(launch) {

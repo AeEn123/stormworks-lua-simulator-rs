@@ -17,8 +17,8 @@ end
 
 function onDraw()
 	local w, h = screen.getWidth(), screen.getHeight()
-	local cx, cy = w / 2, h / 2 + 2
-	local r = math.min(w, h) / 2 - 3
+	local cx, cy = w / 2, h / 2 + 3
+	local r = math.min(w, h) / 2 - 5
 
 	screen.setColor(8, 8, 12)
 	screen.drawClear()

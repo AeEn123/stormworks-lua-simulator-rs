@@ -49,7 +49,12 @@ pub struct Report {
 }
 
 /// Run a script source. `on_log` sees every log line as it is produced.
-pub fn run_source(source: &str, name: &str, opts: &RunOptions, mut on_log: impl FnMut(&LogEntry)) -> Report {
+pub fn run_source(
+    source: &str,
+    name: &str,
+    opts: &RunOptions,
+    mut on_log: impl FnMut(&LogEntry),
+) -> Report {
     let mut log = Vec::new();
     let mut push = |entries: Vec<LogEntry>, log: &mut Vec<LogEntry>| {
         for e in entries {
@@ -57,14 +62,26 @@ pub fn run_source(source: &str, name: &str, opts: &RunOptions, mut on_log: impl 
             log.push(e);
         }
     };
-    let mut sim = match Simulator::new(Config { allow_http: opts.allow_http, ..Config::default() }) {
+    let mut sim = match Simulator::new(Config {
+        allow_http: opts.allow_http,
+        ..Config::default()
+    }) {
         Ok(s) => s,
-        Err(e) => return Report { outputs: Composite::default(), log, last_frame: None, error: Some(e.to_string()) },
+        Err(e) => {
+            return Report {
+                outputs: Composite::default(),
+                log,
+                last_frame: None,
+                error: Some(e.to_string()),
+            };
+        }
     };
     sim.set_properties(opts.properties.clone());
     let (w, h) = (opts.monitor.width(), opts.monitor.height());
     let mut renderer = Renderer::default();
-    let render_opts = RenderOptions { color_correction: opts.color_correction };
+    let render_opts = RenderOptions {
+        color_correction: opts.color_correction,
+    };
     let mut last_frame = None;
     let mut error = sim.load(source, name).err();
     push(sim.take_log(), &mut log);
@@ -96,7 +113,12 @@ pub fn run_source(source: &str, name: &str, opts: &RunOptions, mut on_log: impl 
     }
 
     let canvas = last_frame.map(|f| renderer.render(&f, w, h, render_opts));
-    Report { outputs: sim.outputs(), log, last_frame: canvas, error }
+    Report {
+        outputs: sim.outputs(),
+        log,
+        last_frame: canvas,
+        error,
+    }
 }
 
 pub fn format_log(e: &LogEntry) -> String {
@@ -114,11 +136,24 @@ pub fn run(opts: &RunOptions) -> i32 {
     let source = match std::fs::read_to_string(&opts.script) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("{}", tr_args("error-reading-script", &[("file", opts.script.display().to_string()), ("error", e.to_string())]));
+            eprintln!(
+                "{}",
+                tr_args(
+                    "error-reading-script",
+                    &[
+                        ("file", opts.script.display().to_string()),
+                        ("error", e.to_string())
+                    ]
+                )
+            );
             return 2;
         }
     };
-    let name = opts.script.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = opts
+        .script
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let report = run_source(&source, &name, opts, |e| println!("{}", format_log(e)));
 
     println!("{}", tr("headless-outputs"));
@@ -137,8 +172,17 @@ pub fn run(opts: &RunOptions) -> i32 {
     if let Some(path) = &opts.screenshot {
         match &report.last_frame {
             Some(c) => match c.write_png(path, opts.scale) {
-                Ok(()) => println!("{}", tr_args("headless-screenshot-saved", &[("file", path.display().to_string())])),
-                Err(e) => eprintln!("{}", tr_args("headless-screenshot-failed", &[("error", e.to_string())])),
+                Ok(()) => println!(
+                    "{}",
+                    tr_args(
+                        "headless-screenshot-saved",
+                        &[("file", path.display().to_string())]
+                    )
+                ),
+                Err(e) => eprintln!(
+                    "{}",
+                    tr_args("headless-screenshot-failed", &[("error", e.to_string())])
+                ),
             },
             None => eprintln!("{}", tr("headless-no-frame")),
         }
@@ -153,7 +197,12 @@ mod tests {
 
     #[test]
     fn touch_reaches_script() {
-        let opts = RunOptions { ticks: 2, monitor: MonitorSize::new(3, 2), touch: Some((7.0, 9.0)), ..Default::default() };
+        let opts = RunOptions {
+            ticks: 2,
+            monitor: MonitorSize::new(3, 2),
+            touch: Some((7.0, 9.0)),
+            ..Default::default()
+        };
         let r = run_source(
             "function onTick() output.setNumber(1, input.getNumber(1)) output.setNumber(2, input.getNumber(4)) output.setBool(1, input.getBool(1)) end",
             "t.lua",
@@ -168,7 +217,12 @@ mod tests {
 
     #[test]
     fn reports_errors() {
-        let r = run_source("function onTick() nosuch() end", "e.lua", &RunOptions::default(), |_| {});
+        let r = run_source(
+            "function onTick() nosuch() end",
+            "e.lua",
+            &RunOptions::default(),
+            |_| {},
+        );
         assert!(r.error.unwrap().contains("nosuch"));
     }
 }

@@ -83,7 +83,16 @@ mod tests {
     #[test]
     fn out_of_range_is_ignored() {
         let mut c = Composite::default();
-        for bad in [0.0, -1.0, 33.0, 1e9, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.5] {
+        for bad in [
+            0.0,
+            -1.0,
+            33.0,
+            1e9,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            0.5,
+        ] {
             assert!(!c.set_number(bad, 1.0), "{bad}");
             assert!(!c.set_bool(bad, true), "{bad}");
             assert_eq!(c.get_number(bad), 0.0);

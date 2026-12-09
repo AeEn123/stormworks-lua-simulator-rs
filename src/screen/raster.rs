@@ -26,10 +26,14 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(width: u32, height: u32) -> Self {
         let mut pixels = vec![0u8; (width * height * 4) as usize];
-        for p in pixels.chunks_exact_mut(4) {
+        for p in pixels.as_chunks_mut::<4>().0 {
             p[3] = 255;
         }
-        Self { width, height, pixels }
+        Self {
+            width,
+            height,
+            pixels,
+        }
     }
 
     pub fn get(&self, x: u32, y: u32) -> [u8; 3] {
@@ -65,7 +69,9 @@ impl Canvas {
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         let mut writer = enc.write_header().map_err(std::io::Error::other)?;
-        writer.write_image_data(&data).map_err(std::io::Error::other)?;
+        writer
+            .write_image_data(&data)
+            .map_err(std::io::Error::other)?;
         Ok(())
     }
 }
@@ -78,7 +84,9 @@ pub struct RenderOptions {
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        Self { color_correction: true }
+        Self {
+            color_correction: true,
+        }
     }
 }
 
@@ -107,7 +115,13 @@ struct MapKey {
 }
 
 impl Renderer {
-    pub fn render(&mut self, calls: &[DrawCall], width: u32, height: u32, opts: RenderOptions) -> Canvas {
+    pub fn render(
+        &mut self,
+        calls: &[DrawCall],
+        width: u32,
+        height: u32,
+        opts: RenderOptions,
+    ) -> Canvas {
         let mut canvas = Canvas::new(width, height);
         for call in calls {
             self.draw(&mut canvas, call, opts);
@@ -127,7 +141,9 @@ impl Renderer {
                     }
                 }
             }
-            Shape::Line { x1, y1, x2, y2 } => line(cv, round(*x1), round(*y1), round(*x2), round(*y2), c),
+            Shape::Line { x1, y1, x2, y2 } => {
+                line(cv, round(*x1), round(*y1), round(*x2), round(*y2), c)
+            }
             Shape::Rect { x, y, w, h, filled } => {
                 let (mut x, mut y, mut w, mut h) = (round(*x), round(*y), round(*w), round(*h));
                 if w < 0 {
@@ -166,7 +182,15 @@ impl Renderer {
                     outline_polygon(cv, &pts, c);
                 }
             }
-            Shape::Triangle { x1, y1, x2, y2, x3, y3, filled } => {
+            Shape::Triangle {
+                x1,
+                y1,
+                x2,
+                y2,
+                x3,
+                y3,
+                filled,
+            } => {
                 let pts = [
                     (round(*x1), round(*y1)),
                     (round(*x2), round(*y2)),
@@ -181,8 +205,20 @@ impl Renderer {
             Shape::Text { x, y, text } => {
                 font::for_each_pixel(text, round(*x), round(*y), |px, py| cv.blend(px, py, c));
             }
-            Shape::TextBox { x, y, w, h, text, h_align, v_align } => {
-                let max_chars = if *w > 0.0 { (*w / font::ADVANCE as f64).floor() as usize } else { 0 };
+            Shape::TextBox {
+                x,
+                y,
+                w,
+                h,
+                text,
+                h_align,
+                v_align,
+            } => {
+                let max_chars = if *w > 0.0 {
+                    (*w / font::ADVANCE as f64).floor() as usize
+                } else {
+                    0
+                };
                 let lines = font::wrap(text, max_chars);
                 if lines.is_empty() {
                     return;
@@ -201,14 +237,28 @@ impl Renderer {
             }
             Shape::Map { x, y, zoom, colors } => {
                 let (w, h) = (cv.width, cv.height);
-                let key = MapKey { x: *x, y: *y, zoom: *zoom, w, h };
+                let key = MapKey {
+                    x: *x,
+                    y: *y,
+                    zoom: *zoom,
+                    w,
+                    h,
+                };
                 let terrain = match &self.map_cache {
                     Some((k, t)) if *k == key => t,
                     _ => {
                         let mut t = Vec::with_capacity((w * h) as usize);
                         for py in 0..h {
                             for px in 0..w {
-                                let (wx, wy) = map::screen_to_map(*x, *y, *zoom, w as f64, h as f64, px as f64 + 0.5, py as f64 + 0.5);
+                                let (wx, wy) = map::screen_to_map(
+                                    *x,
+                                    *y,
+                                    *zoom,
+                                    w as f64,
+                                    h as f64,
+                                    px as f64 + 0.5,
+                                    py as f64 + 0.5,
+                                );
                                 t.push(map::terrain_at(wx, wy));
                             }
                         }
@@ -245,7 +295,13 @@ pub fn render(calls: &[DrawCall], width: u32, height: u32, opts: RenderOptions) 
 }
 
 fn to_float(c: Rgba, opts: RenderOptions) -> [f64; 4] {
-    let f = |v: f64| if opts.color_correction { correct_channel(v) } else { v.clamp(0.0, 255.0) };
+    let f = |v: f64| {
+        if opts.color_correction {
+            correct_channel(v)
+        } else {
+            v.clamp(0.0, 255.0)
+        }
+    };
     [f(c.r), f(c.g), f(c.b), (c.a / 255.0).clamp(0.0, 1.0)]
 }
 
@@ -301,7 +357,12 @@ fn clip(cv: &Canvas, a: (i32, i32), b: (i32, i32)) -> Option<((i32, i32), (i32, 
     let (xmin, ymin, xmax, ymax) = (-2.0, -2.0, cv.width as f64 + 2.0, cv.height as f64 + 2.0);
     let (dx, dy) = (x1 - x0, y1 - y0);
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
-    for (p, q) in [(-dx, x0 - xmin), (dx, xmax - x0), (-dy, y0 - ymin), (dy, ymax - y0)] {
+    for (p, q) in [
+        (-dx, x0 - xmin),
+        (dx, xmax - x0),
+        (-dy, y0 - ymin),
+        (dy, ymax - y0),
+    ] {
         if p == 0.0 {
             if q < 0.0 {
                 return None;
@@ -329,7 +390,14 @@ fn segment(cv: &Canvas, a: (i32, i32), b: (i32, i32), include_end: bool, set: &m
         if a == b && !include_end {
             return;
         }
-        bresenham(pa.0, pa.1, pb.0, pb.1, include_end || clipped_end, |x, y| set.add(x, y));
+        bresenham(
+            pa.0,
+            pa.1,
+            pb.0,
+            pb.1,
+            include_end || clipped_end,
+            |x, y| set.add(x, y),
+        );
     }
 }
 
@@ -384,7 +452,7 @@ fn fill_polygon(cv: &mut Canvas, pts: &[(i32, i32)], c: [f64; 4]) {
             }
         }
         xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        for pair in xs.chunks_exact(2) {
+        for pair in xs.as_chunks::<2>().0 {
             // pixel px is covered if px + 0.5 is in [left, right)
             let start = (pair[0] - 0.5).ceil() as i32;
             let end = (pair[1] - 0.5).ceil() as i32;
@@ -400,10 +468,15 @@ mod tests {
     use super::*;
     use crate::screen::MapColors;
 
-    const RAW: RenderOptions = RenderOptions { color_correction: false };
+    const RAW: RenderOptions = RenderOptions {
+        color_correction: false,
+    };
 
     fn call(shape: Shape) -> DrawCall {
-        DrawCall { color: Rgba::WHITE, shape }
+        DrawCall {
+            color: Rgba::WHITE,
+            shape,
+        }
     }
 
     fn lit(cv: &Canvas) -> Vec<(u32, u32)> {
@@ -432,7 +505,18 @@ mod tests {
 
     #[test]
     fn rect_filled_covers_exact_area() {
-        let cv = render(&[call(Shape::Rect { x: 2.0, y: 3.0, w: 4.0, h: 2.0, filled: true })], 10, 10, RAW);
+        let cv = render(
+            &[call(Shape::Rect {
+                x: 2.0,
+                y: 3.0,
+                w: 4.0,
+                h: 2.0,
+                filled: true,
+            })],
+            10,
+            10,
+            RAW,
+        );
         let px = lit(&cv);
         assert_eq!(px.len(), 8);
         assert!(px.contains(&(2, 3)) && px.contains(&(5, 4)) && !px.contains(&(6, 4)));
@@ -440,7 +524,18 @@ mod tests {
 
     #[test]
     fn rect_outline_is_one_larger() {
-        let cv = render(&[call(Shape::Rect { x: 1.0, y: 1.0, w: 3.0, h: 2.0, filled: false })], 6, 5, RAW);
+        let cv = render(
+            &[call(Shape::Rect {
+                x: 1.0,
+                y: 1.0,
+                w: 3.0,
+                h: 2.0,
+                filled: false,
+            })],
+            6,
+            5,
+            RAW,
+        );
         assert_eq!(
             art(&cv),
             "......\n\
@@ -453,15 +548,48 @@ mod tests {
 
     #[test]
     fn line_skips_last_pixel() {
-        let cv = render(&[call(Shape::Line { x1: 0.0, y1: 0.0, x2: 3.0, y2: 0.0 })], 5, 1, RAW);
+        let cv = render(
+            &[call(Shape::Line {
+                x1: 0.0,
+                y1: 0.0,
+                x2: 3.0,
+                y2: 0.0,
+            })],
+            5,
+            1,
+            RAW,
+        );
         assert_eq!(art(&cv), "###..\n");
-        let cv = render(&[call(Shape::Line { x1: 2.0, y1: 0.0, x2: 2.0, y2: 0.0 })], 5, 1, RAW);
+        let cv = render(
+            &[call(Shape::Line {
+                x1: 2.0,
+                y1: 0.0,
+                x2: 2.0,
+                y2: 0.0,
+            })],
+            5,
+            1,
+            RAW,
+        );
         assert_eq!(art(&cv), ".....\n");
     }
 
     #[test]
     fn triangle_filled() {
-        let cv = render(&[call(Shape::Triangle { x1: 0.0, y1: 0.0, x2: 4.0, y2: 0.0, x3: 0.0, y3: 4.0, filled: true })], 5, 5, RAW);
+        let cv = render(
+            &[call(Shape::Triangle {
+                x1: 0.0,
+                y1: 0.0,
+                x2: 4.0,
+                y2: 0.0,
+                x3: 0.0,
+                y3: 4.0,
+                filled: true,
+            })],
+            5,
+            5,
+            RAW,
+        );
         assert_eq!(
             art(&cv),
             "###..\n\
@@ -474,45 +602,141 @@ mod tests {
 
     #[test]
     fn circle_is_symmetric_and_closed() {
-        let cv = render(&[call(Shape::Circle { x: 10.0, y: 10.0, r: 6.0, filled: true })], 21, 21, RAW);
+        let cv = render(
+            &[call(Shape::Circle {
+                x: 10.0,
+                y: 10.0,
+                r: 6.0,
+                filled: true,
+            })],
+            21,
+            21,
+            RAW,
+        );
         let px = lit(&cv);
         assert!(px.contains(&(10, 10)));
         assert!(!px.contains(&(10, 17)) && !px.contains(&(0, 0)));
-        let cv2 = render(&[call(Shape::Circle { x: 10.0, y: 10.0, r: 6.0, filled: false })], 21, 21, RAW);
+        let cv2 = render(
+            &[call(Shape::Circle {
+                x: 10.0,
+                y: 10.0,
+                r: 6.0,
+                filled: false,
+            })],
+            21,
+            21,
+            RAW,
+        );
         assert!(!lit(&cv2).contains(&(10, 10)));
         assert!(lit(&cv2).contains(&(16, 10)));
     }
 
     #[test]
     fn text_draws_glyphs() {
-        let cv = render(&[call(Shape::Text { x: 0.0, y: 0.0, text: "I".into() })], 5, 5, RAW);
+        let cv = render(
+            &[call(Shape::Text {
+                x: 0.0,
+                y: 0.0,
+                text: "I".into(),
+            })],
+            5,
+            5,
+            RAW,
+        );
         assert_eq!(art(&cv), "###..\n.#...\n.#...\n.#...\n###..\n");
         // lower case renders as upper case
-        let a = render(&[call(Shape::Text { x: 0.0, y: 0.0, text: "abc".into() })], 20, 6, RAW);
-        let b = render(&[call(Shape::Text { x: 0.0, y: 0.0, text: "ABC".into() })], 20, 6, RAW);
+        let a = render(
+            &[call(Shape::Text {
+                x: 0.0,
+                y: 0.0,
+                text: "abc".into(),
+            })],
+            20,
+            6,
+            RAW,
+        );
+        let b = render(
+            &[call(Shape::Text {
+                x: 0.0,
+                y: 0.0,
+                text: "ABC".into(),
+            })],
+            20,
+            6,
+            RAW,
+        );
         assert_eq!(a, b);
     }
 
     #[test]
     fn textbox_alignment() {
         // "I" is 3 lit columns wide inside a 4 px cell; line width is 4 px (1 char * 5 - 1).
-        let right = render(&[call(Shape::TextBox { x: 0.0, y: 0.0, w: 10.0, h: 11.0, text: "I".into(), h_align: 1.0, v_align: 1.0 })], 10, 11, RAW);
+        let right = render(
+            &[call(Shape::TextBox {
+                x: 0.0,
+                y: 0.0,
+                w: 10.0,
+                h: 11.0,
+                text: "I".into(),
+                h_align: 1.0,
+                v_align: 1.0,
+            })],
+            10,
+            11,
+            RAW,
+        );
         let px = lit(&right);
         assert_eq!(px.iter().map(|p| p.0).min(), Some(6));
         assert_eq!(px.iter().map(|p| p.1).max(), Some(10));
-        let centre = render(&[call(Shape::TextBox { x: 0.0, y: 0.0, w: 10.0, h: 11.0, text: "I".into(), h_align: 0.0, v_align: 0.0 })], 10, 11, RAW);
+        let centre = render(
+            &[call(Shape::TextBox {
+                x: 0.0,
+                y: 0.0,
+                w: 10.0,
+                h: 11.0,
+                text: "I".into(),
+                h_align: 0.0,
+                v_align: 0.0,
+            })],
+            10,
+            11,
+            RAW,
+        );
         assert_eq!(lit(&centre).iter().map(|p| p.1).min(), Some(3));
     }
 
     #[test]
     fn alpha_blends_and_clear_replaces() {
         let half = Rgba::new(255.0, 0.0, 0.0, 127.5);
-        let cv = render(&[DrawCall { color: half, shape: Shape::Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0, filled: true } }], 1, 1, RAW);
+        let cv = render(
+            &[DrawCall {
+                color: half,
+                shape: Shape::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 1.0,
+                    h: 1.0,
+                    filled: true,
+                },
+            }],
+            1,
+            1,
+            RAW,
+        );
         assert_eq!(cv.get(0, 0), [128, 0, 0]);
         let cv = render(
             &[
-                call(Shape::Rect { x: 0.0, y: 0.0, w: 2.0, h: 2.0, filled: true }),
-                DrawCall { color: Rgba::new(0.0, 0.0, 255.0, 255.0), shape: Shape::Clear },
+                call(Shape::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 2.0,
+                    h: 2.0,
+                    filled: true,
+                }),
+                DrawCall {
+                    color: Rgba::new(0.0, 0.0, 255.0, 255.0),
+                    shape: Shape::Clear,
+                },
             ],
             2,
             2,
@@ -531,7 +755,12 @@ mod tests {
     #[test]
     fn map_fills_screen_and_caches() {
         let mut r = Renderer::default();
-        let calls = [call(Shape::Map { x: 0.0, y: 0.0, zoom: 20.0, colors: MapColors::default() })];
+        let calls = [call(Shape::Map {
+            x: 0.0,
+            y: 0.0,
+            zoom: 20.0,
+            colors: MapColors::default(),
+        })];
         let a = r.render(&calls, 64, 32, RAW);
         let b = r.render(&calls, 64, 32, RAW);
         assert_eq!(a, b);
@@ -540,7 +769,17 @@ mod tests {
 
     #[test]
     fn long_lines_are_clipped_not_truncated() {
-        let cv = render(&[call(Shape::Line { x1: -1e9, y1: 2.0, x2: 1e9, y2: 2.0 })], 8, 4, RAW);
+        let cv = render(
+            &[call(Shape::Line {
+                x1: -1e9,
+                y1: 2.0,
+                x2: 1e9,
+                y2: 2.0,
+            })],
+            8,
+            4,
+            RAW,
+        );
         assert_eq!(lit(&cv).len(), 8);
     }
 
@@ -548,10 +787,30 @@ mod tests {
     fn offscreen_and_huge_coordinates_are_safe() {
         render(
             &[
-                call(Shape::Line { x1: -1e12, y1: 0.0, x2: 1e12, y2: 5.0 }),
-                call(Shape::Rect { x: -1e9, y: -1e9, w: 2e9, h: 2e9, filled: true }),
-                call(Shape::Circle { x: 5.0, y: 5.0, r: 1e9, filled: true }),
-                call(Shape::Text { x: 1e10, y: -1e10, text: "HI".into() }),
+                call(Shape::Line {
+                    x1: -1e12,
+                    y1: 0.0,
+                    x2: 1e12,
+                    y2: 5.0,
+                }),
+                call(Shape::Rect {
+                    x: -1e9,
+                    y: -1e9,
+                    w: 2e9,
+                    h: 2e9,
+                    filled: true,
+                }),
+                call(Shape::Circle {
+                    x: 5.0,
+                    y: 5.0,
+                    r: 1e9,
+                    filled: true,
+                }),
+                call(Shape::Text {
+                    x: 1e10,
+                    y: -1e10,
+                    text: "HI".into(),
+                }),
             ],
             32,
             32,

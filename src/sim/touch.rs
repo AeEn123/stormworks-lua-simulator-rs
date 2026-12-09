@@ -53,7 +53,7 @@ impl Touch {
                     t.y = y;
                     t.pressed = true;
                 }
-                None => return,
+                None => (),
             }
         } else if !down {
             t.pressed = false;

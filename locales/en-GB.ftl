@@ -46,6 +46,7 @@ screen-pixel = Pixel { $x }, { $y }
 screen-pixel-none = Pixel -, -
 screen-scale = Zoom { $scale }x
 screen-touch-help = Left click / E = touch 1, right click / Q = touch 2
+screen-touch-off = Touch is off: tick Touch to wire the monitor's touch composite into the inputs
 
 # Inputs tab
 inputs-slider-range = Slider range

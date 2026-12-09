@@ -1,6 +1,6 @@
 -- Touch button.
--- Wire the monitor's composite output into this script's composite input (the simulator does
--- this for you while "Touch" is ticked). Each press toggles on/off output 1; number output 1
+-- Wire the monitor's composite output into this script's composite input. In the simulator,
+-- tick "Touch" above the monitor (or start it with --touch-composite). Each press toggles on/off output 1; number output 1
 -- counts the presses.
 
 on = false

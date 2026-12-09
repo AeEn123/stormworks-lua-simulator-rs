@@ -55,13 +55,54 @@ impl Default for MapColors {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Clear,
-    Line { x1: f64, y1: f64, x2: f64, y2: f64 },
-    Rect { x: f64, y: f64, w: f64, h: f64, filled: bool },
-    Circle { x: f64, y: f64, r: f64, filled: bool },
-    Triangle { x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, filled: bool },
-    Text { x: f64, y: f64, text: String },
-    TextBox { x: f64, y: f64, w: f64, h: f64, text: String, h_align: f64, v_align: f64 },
-    Map { x: f64, y: f64, zoom: f64, colors: MapColors },
+    Line {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+    },
+    Rect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        filled: bool,
+    },
+    Circle {
+        x: f64,
+        y: f64,
+        r: f64,
+        filled: bool,
+    },
+    Triangle {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        x3: f64,
+        y3: f64,
+        filled: bool,
+    },
+    Text {
+        x: f64,
+        y: f64,
+        text: String,
+    },
+    TextBox {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        text: String,
+        h_align: f64,
+        v_align: f64,
+    },
+    Map {
+        x: f64,
+        y: f64,
+        zoom: f64,
+        colors: MapColors,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,12 +146,20 @@ impl MonitorSize {
 
     /// Parse "3x2" (blocks) or "96x64" (pixels, must be a multiple of 32).
     pub fn parse(s: &str) -> Option<Self> {
-        let (a, b) = s.trim().to_ascii_lowercase().split_once('x').map(|(a, b)| (a.to_owned(), b.to_owned()))?;
+        let (a, b) = s
+            .trim()
+            .to_ascii_lowercase()
+            .split_once('x')
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))?;
         let (w, h): (u32, u32) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
         if w == 0 || h == 0 {
             return None;
         }
-        if w >= PIXELS_PER_BLOCK && h >= PIXELS_PER_BLOCK && w % PIXELS_PER_BLOCK == 0 && h % PIXELS_PER_BLOCK == 0 {
+        if w >= PIXELS_PER_BLOCK
+            && h >= PIXELS_PER_BLOCK
+            && w % PIXELS_PER_BLOCK == 0
+            && h % PIXELS_PER_BLOCK == 0
+        {
             return Some(Self::new(w / PIXELS_PER_BLOCK, h / PIXELS_PER_BLOCK));
         }
         if w <= 16 && h <= 16 {
@@ -128,7 +177,14 @@ impl Default for MonitorSize {
 
 impl std::fmt::Display for MonitorSize {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}x{} ({}x{} px)", self.blocks_w, self.blocks_h, self.width(), self.height())
+        write!(
+            f,
+            "{}x{} ({}x{} px)",
+            self.blocks_w,
+            self.blocks_h,
+            self.width(),
+            self.height()
+        )
     }
 }
 
