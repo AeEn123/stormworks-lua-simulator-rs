@@ -1,4 +1,4 @@
-use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
@@ -68,6 +68,8 @@ pub fn get_locale(lang: Option<&str>) -> FluentBundle<Arc<FluentResource>> {
 
     let lang_id: LanguageIdentifier = locale.parse().unwrap_or_else(|_| "en-GB".parse().unwrap());
     let mut bundle = FluentBundle::new(vec![lang_id]);
+    // Unicode isolation marks around placeables show up as boxes in egui and terminals.
+    bundle.set_use_isolating(false);
 
     bundle.add_resource_overriding(resource.into());
     bundle
@@ -75,4 +77,42 @@ pub fn get_locale(lang: Option<&str>) -> FluentBundle<Arc<FluentResource>> {
 
 pub fn _get_language_list() -> Vec<(String, String)> {
     _LANGUAGE_LIST.lock().unwrap().clone()
+}
+
+thread_local! {
+    static BUNDLE: FluentBundle<Arc<FluentResource>> = get_locale(None);
+}
+
+/// Translate a message id using the system locale (falls back to en-GB, then to the id).
+pub fn tr(id: &str) -> String {
+    BUNDLE.with(|b| get_message(b, id, None))
+}
+
+/// Translate a message id with named arguments.
+pub fn tr_args(id: &str, args: &[(&str, String)]) -> String {
+    let mut fargs = FluentArgs::new();
+    for (k, v) in args {
+        fargs.set(*k, FluentValue::from(v.clone()));
+    }
+    BUNDLE.with(|b| get_message(b, id, Some(&fargs)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn english_bundle_loads() {
+        let b = get_locale(Some("en-GB"));
+        assert_eq!(get_message(&b, "language-name", None), "English");
+        // Unknown ids fall back to the id itself.
+        assert_eq!(get_message(&b, "no-such-message", None), "no-such-message");
+    }
+
+    #[test]
+    fn args_have_no_isolation_marks() {
+        let s = tr_args("log-reloaded", &[("file", "a.lua".into())]);
+        assert!(s.contains("a.lua"));
+        assert!(!s.contains('\u{2068}') && !s.contains('\u{2069}'));
+    }
 }
