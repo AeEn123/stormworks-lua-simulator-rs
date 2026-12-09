@@ -23,6 +23,7 @@ It is designed to be as accurate as possible. If you find inaccuracies, please r
 - **Console**: `debug.log` output, Lua errors with tracebacks, and warnings for things that silently do nothing in-game (drawing in `onTick`, `output.set*` in `onDraw`, bad channels, missing properties).
 - **Iterating**: Lua errors stop the script, not the app. Reload button, and auto-reload whenever the script is saved. Pause, single step, and `onDraw` keeps running while paused (like the game).
 - **Sandbox**: only the globals the game provides (see below), 1000 ms execution limit per call, memory cap.
+- **Live in-game debugging**: a small bridge script in the real game sends its inputs to the simulator, your script runs here on live game data, and its outputs go back to the game. See [Live in-game debugging](#live-in-game-debugging).
 - **Headless mode** for tests and CI: run N ticks, print logs and outputs, save the monitor as a PNG.
 - All UI text goes through [Fluent](https://projectfluent.org/) (`locales/en-GB.ftl`).
 
@@ -51,6 +52,10 @@ stormworks-lua-simulator-rs [SCRIPT] [OPTIONS]
   --touch-composite          start with the monitor touch composite wired in (GUI)
   --touch 30,16              hold touch input 1 at this pixel (GUI: until you click the monitor)
   --screenshot out.png       (headless) save the last frame, scaled by --scale (default 4)
+  --realtime                 (headless) run at 60 ticks per second instead of as fast as possible
+  --live                     start the live debugging server (127.0.0.1 only)
+  --live-port 52700          port for --live
+  --observe                  live server only receives and plots inputs, sends no outputs
 ```
 
 Headless example:
@@ -70,6 +75,29 @@ The exit code is 1 if the script hit a Lua error, so this works in CI.
 | [examples/touch_button.lua](examples/touch_button.lua) | touchscreen toggle button | ![](docs/touch_button.png) |
 | [examples/map_waypoint.lua](examples/map_waypoint.lua) | `drawMap`, `screenToMap`/`mapToScreen`, properties, touch | ![](docs/map_waypoint.png) |
 | [examples/http_counter.lua](examples/http_counter.lua) | `async.httpGet` + `httpReply` | |
+
+## Live in-game debugging
+
+![Live debugging, with the bridge running in a second simulator standing in for the game](docs/live.png)
+
+Run your script in the simulator while it reads and writes real in-game data:
+
+1. Start the simulator with your script, open the **Live** tab and tick **Run live server** (or start with `--live`). It listens on `127.0.0.1:52700` by default (`--live-port` or the Port box to change it). Only programs on the same computer can connect.
+2. Press **Copy bridge script** (or open [examples/live_bridge.lua](examples/live_bridge.lua), about 1.9k characters) and paste it into a Lua block in the game where your script would go.
+3. Wire everything your script reads into the bridge block's composite input, and use the bridge block's composite output like your script's output.
+4. Spawn the vehicle. The Live tab shows "Connected", samples per second, the round trip in ticks and the last contact time, and the Inputs tab shows the live values.
+
+**How it works.** Each time the bridge's previous request has been answered, it sends all 32 numbers and 32 on/off values to the simulator with `async.httpGet`. Only one request is in flight at a time, so nothing piles up in the game's one-request-per-tick queue. The simulator keeps ticking your script 60 times a second, using the newest inputs it has, and replies with your script's current outputs. The bridge writes them to its composite output and holds them until the next reply. If the simulator is not running, the bridge gets `connect(): Connection refused`, switches its outputs off and retries once a second.
+
+**Things to know:**
+- **Latency.** Outputs reach the game a few ticks after the inputs they were computed from. The Live tab shows the round trip as measured by the bridge. I could not test this in the real game. In the simulator-to-simulator test it is 1 tick, and in-game it will be more.
+- **Sample rate.** The simulator sees a fresh input sample once per round trip (60 per second in the self test, fewer in-game). Between samples your script sees the previous values, so very fast signals and one-tick pulses can be missed.
+- **onDraw** runs in the simulator window. The in-game monitor is not mirrored. For touch, wire the in-game monitor's composite into the bridge's input: touch on the real screen then reaches your script on the documented channels.
+- **Observe only** mode (`--observe`): the simulator only receives and plots the inputs and the bridge keeps its outputs off. To watch your real in-game script, wire its outputs into the bridge's input as well.
+- Numbers are sent with 9 significant digits, enough for any 32-bit float, so values survive the trip exactly if the game's composite numbers are 32-bit (I believe they are but have not confirmed it). NaN and infinity arrive as 0.
+- Requests are at most about 600 characters (32 long numbers) and usually much shorter, since zeros are left out. I found no documented URL length limit for `async.httpGet`.
+
+Wire format: request `/sw?s=<seq>&l=<round trip ticks>&b=<0/1 per channel>&n=<comma separated numbers>`, reply `<seq>;<L or O>;<0/1 per channel>;<numbers>` (trailing zeros dropped on both). See [src/live.rs](src/live.rs).
 
 ## Accuracy
 
@@ -121,9 +149,8 @@ Sources used: the game's own Lua help text (as extracted by [gcrtnst/sw-luadocs]
 cargo test
 ```
 
-Tests cover channel bounds, the stdlib sandbox, draw call recording, offscreen rendering, properties, touch, HTTP, timeouts and the example scripts.
+Tests cover the live debugging protocol, a simulator-to-simulator run of the bridge against the live server over real HTTP, malformed requests, channel bounds, the stdlib sandbox, draw call recording, offscreen rendering, properties, touch, HTTP, timeouts and the example scripts.
 
 ## Planned features
-- Live in-game debugging
 - Addon support
 - Component mod support
